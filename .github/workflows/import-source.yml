@@ -1,0 +1,57 @@
+name: Import source payload
+
+on:
+  push:
+    paths:
+      - 'payload/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download and unpack the source payload
+        run: |
+          PAGE_URL=$(tr -d '\n\r ' < payload/source-url.txt)
+          echo "Source page: $PAGE_URL"
+          curl -sSL -A "curl/8.5.0" "$PAGE_URL" -o /tmp/page.html
+          DIRECT_URL=$(grep -oE 'https://tmpfiles\.org/dl/[^"]*' /tmp/page.html | head -1)
+          echo "Direct URL: $DIRECT_URL"
+          test -n "$DIRECT_URL" || { echo "No direct link found"; exit 1; }
+          curl -sSL -A "curl/8.5.0" "$DIRECT_URL" -o /tmp/src.tar.gz
+          tar tzf /tmp/src.tar.gz > /dev/null
+          tar xzf /tmp/src.tar.gz
+          echo "Workspace now contains:"; ls -la
+
+      - name: Commit the source (single commit, staging removed)
+        run: |
+          git config user.name "VIDIIEA Build Bot"
+          git config user.email "actions@users.noreply.github.com"
+          rm -rf payload
+          git add -A
+          git diff --cached --quiet && echo "No changes to import" || \
+            git commit -m "Import VIDIIEA source from payload"
+          git push
+
+      - name: Trigger the build robot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 1 2 3 4 5; do
+            if gh workflow run build.yml --ref main 2>/dev/null; then
+              echo "Build robot triggered"
+              exit 0
+            fi
+            echo "Attempt $i failed; retrying in 10s..."
+            sleep 10
+          done
+          echo "Could not trigger build.yml"
+          exit 1
+          
